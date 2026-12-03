@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>延遲命中實驗室</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@500;700;900&display=swap" rel="stylesheet">
+<style>
+/* VOICE: 熱血但清楚，像遊戲大廳也像實驗記錄
+   IDEA: MOBA 對戰地圖 + 實驗室儀表，同一畫面看到「你看到的」與「伺服器上的」
+   PICTURE: 可玩的競技場畫布就是主視覺
+   COLOUR/TYPE: 草地深綠、MOBA 金、藍方紅方；Noto Sans TC 900/700/500
+   LAYOUT: 標題列 → 分頁 → 競技場 → 控制 → 結果；手機直式優先 */
+:root{color-scheme:light dark;--bg:light-dark(#eef2ea,#0c1611);--card:light-dark(#ffffff,#15241b);--ink:light-dark(#13201a,#e9f1ea);--mute:light-dark(#5a6b60,#9fb3a6);--line:light-dark(#d5ded6,#24382b);--gold:#e3a21a;--blue:#2f7cf6;--red:#e5484d;--ok:#22a35a}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Noto Sans TC",system-ui,sans-serif;overflow-x:clip;-webkit-tap-highlight-color:transparent}
+.wrap{max-width:1100px;margin:0 auto;padding:0 max(3vw,12px)}
+button{font:inherit;cursor:pointer;min-height:44px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:0 16px}
+button:focus-visible,input:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+.pri{background:var(--gold);border-color:var(--gold);color:#1b1300;font-weight:700}
+.scroll{overflow-x:auto}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{display:flex;align-items:center;gap:12px;padding:14px 0 10px}
+header h1{font-size:clamp(22px,5vw,34px);line-height:1.05;margin:0;font-weight:900;flex:1}
+header h1 small{display:block;font-size:13px;font-weight:500;color:var(--mute);margin-top:4px}
+.tabs{display:flex;gap:6px;overflow-x:auto;padding-bottom:8px}
+.tabs button{flex:none;font-weight:700}
+.tabs button[aria-selected=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+</style>
+<div class="wrap">
+<header>
+  <h1>延遲命中實驗室<small>網路延遲如何影響連線遊戲的命中判定</small></h1>
+  <button id="qrBtn" aria-label="顯示 QR code">QR</button>
+</header>
+<nav class="tabs" role="tablist">
+  <button role="tab" data-tab="play" aria-selected="true">走位命中</button>
+  <button role="tab" data-tab="duel" aria-selected="false">反應對決</button>
+  <button role="tab" data-tab="net" aria-selected="false">我的網路</button>
+  <button role="tab" data-tab="lab" aria-selected="false">實驗數據</button>
+</nav>
+</div>
+
+<style>
+.view{display:none}.view.on{display:block}
+.arena{position:relative;border-radius:18px;overflow:hidden;background:#123222;box-shadow:0 10px 30px #0004;touch-action:none;user-select:none}
+.arena canvas{display:block;width:100%}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin-top:12px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.lbl{font-weight:700;font-size:15px;width:100%;display:flex;justify-content:space-between}
+.lbl b{color:var(--gold);font-variant-numeric:tabular-nums}
+.chip{min-width:64px;font-weight:700}
+.chip.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+input[type=range]{width:100%;accent-color:var(--gold);height:32px}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:14px}
+.sw{display:flex;align-items:center;gap:10px;min-height:44px;font-weight:700}
+.sw input{width:22px;height:22px;accent-color:var(--gold)}
+.hint{color:var(--mute);font-size:14px;margin:8px 0 0}
+.stat{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:10px}
+.stat div{background:var(--bg);border-radius:12px;padding:10px;text-align:center}
+.stat b{display:block;font-size:clamp(22px,6vw,32px);line-height:1.1;font-variant-numeric:tabular-nums}
+.stat span{font-size:13px;color:var(--mute)}
+table{border-collapse:collapse;width:100%;font-size:14px;margin-top:10px}
+th,td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th{color:var(--mute);font-weight:500}
+th:first-child,td:first-child{text-align:left}
+</style>
+<main class="wrap">
+<section class="view on" id="v-play">
+  <div class="arena" id="arena"><canvas id="cv"></canvas></div>
+  <p class="hint">點競技場開始。20 秒內點紅色敵人施放技能；金色圈是你出招的位置，「命中／MISS」要等伺服器回覆才會跳出來。虛線紅圈是伺服器上敵人的真實位置。所有延遲都在你手機上模擬，不受教室 Wi‑Fi 影響。</p>
+  <div class="panel grid2">
+    <div>
+      <div class="lbl">延遲 RTT <b id="lV">60 ms</b></div>
+      <div class="row" id="lChips"></div>
+      <input type="range" id="lR" min="0" max="500" step="5" value="60" aria-label="延遲">
+    </div>
+    <div>
+      <div class="lbl">抖動 Jitter <b id="jV">0 ms</b></div>
+      <input type="range" id="jR" min="0" max="120" step="5" value="0" aria-label="抖動">
+      <div class="lbl">掉包率 <b id="pV">0 %</b></div>
+      <input type="range" id="pR" min="0" max="20" step="1" value="0" aria-label="掉包率">
+    </div>
+    <div>
+      <label class="sw"><input type="checkbox" id="comp"> 伺服器延遲補償（回溯判定）</label>
+      <label class="sw"><input type="checkbox" id="ghost" checked> 顯示伺服器真實位置</label>
+      <button class="pri" id="startBtn" style="width:100%">開始 20 秒</button>
+    </div>
+  </div>
+  <div class="panel">
+    <div class="lbl">這一局</div>
+    <div class="stat">
+      <div><b id="sRate">–</b><span>命中率</span></div>
+      <div><b id="sHit">–</b><span>命中 / 出招</span></div>
+      <div><b id="sFb">–</b><span>平均回饋時間</span></div>
+    </div>
+    <div class="row" style="margin-top:14px;justify-content:space-between">
+      <div class="lbl" style="width:auto">紀錄</div>
+      <div class="row"><button id="copyBtn">複製紀錄</button><button id="clrBtn">清除</button></div>
+    </div>
+    <div class="scroll"><table id="hist"><thead><tr><th>#</th><th>RTT</th><th>抖動</th><th>掉包</th><th>補償</th><th>命中</th><th>命中率</th><th>回饋</th></tr></thead><tbody></tbody></table></div>
+    <p class="hint" id="histEmpty">還沒有紀錄。試試看 20 ms 和 300 ms 各玩一局比較。</p>
+  </div>
+</section>
+
+<style>
+.duel{position:relative;border-radius:18px;min-height:min(56vh,420px);display:grid;place-items:center;text-align:center;padding:20px;background:#1b2b22;color:#e9f1ea;touch-action:manipulation;user-select:none;cursor:pointer;transition:background .08s}
+.duel.wait{background:#2a3a30}.duel.go{background:var(--red)}.duel.bad{background:#5b4a12}
+.duel h2{font-size:clamp(30px,8vw,52px);line-height:1.05;margin:0 0 8px;font-weight:900}
+.duel p{margin:0;opacity:.85}
+.duel .sc{position:absolute;top:12px;left:14px;right:14px;display:flex;justify-content:space-between;font-weight:700;font-size:15px}
+.tl{margin-top:12px}
+.tl .r{display:grid;grid-template-columns:4.2em minmax(0,1fr) 4.6em;gap:8px;align-items:center;margin:8px 0;font-size:14px}
+.tl .bar{display:flex;height:26px;border-radius:6px;overflow:hidden;background:var(--bg)}
+.tl .bar i{display:block;height:100%}
+.tl .n,.legend .n{background:repeating-linear-gradient(45deg,#2f7cf6 0 6px,#5b9bff 6px 12px)}
+.tl .x,.legend .x{background:var(--gold)}
+.tl .t{text-align:right;font-variant-numeric:tabular-nums;font-weight:700}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:13px;color:var(--mute)}
+.legend i{display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:-2px;margin-right:4px}
+</style>
+<section class="view" id="v-duel">
+  <div class="duel" id="duel" role="button" tabindex="0" aria-label="反應對決區">
+    <div class="sc"><span id="dScore">你 0 : 0 電腦</span><span id="dRound">第 1 / 5 回合</span></div>
+    <div><h2 id="dTitle">點一下開始</h2><p id="dSub">畫面變紅（敵人出現）就立刻點！誰的技能先「到達伺服器」誰贏。</p></div>
+  </div>
+  <div class="panel">
+    <div class="lbl">你的延遲 RTT <b id="dlV">150 ms</b></div>
+    <div class="row" id="dChips"></div>
+    <p class="hint">電腦對手：反應約 230 ms，延遲固定 30 ms。實際到達伺服器的時間 = 看到敵人的下行延遲 + 你的反應 + 上傳延遲 = 反應時間 + RTT。</p>
+    <div class="tl" id="tl"></div>
+    <div class="legend"><span><i class="n"></i>網路延遲（下行＋上行）</span><span><i class="x"></i>人的反應時間</span></div>
+  </div>
+</section>
+
+<style>
+.bars{display:flex;align-items:flex-end;gap:4px;height:140px;margin-top:12px}
+.bars i{flex:1;background:var(--blue);border-radius:4px 4px 0 0;min-height:2px}
+.bars i.first{background:var(--gold)}
+</style>
+<section class="view" id="v-net">
+  <div class="panel">
+    <div class="lbl">量測你現在的真實延遲</div>
+    <p class="hint" style="margin-top:0">連續送 11 個 HTTP 請求到這個網站，計算來回時間（RTT）。第一個請求通常特別慢，因為要先做 TCP 三方交握與 TLS 握手；之後連線會被重複使用。</p>
+    <div class="row" style="margin-top:12px"><button class="pri" id="pingBtn">開始量測</button><button id="useBtn" disabled>用這個延遲去玩</button></div>
+    <div class="stat" id="pStat">
+      <div><b id="pFirst">–</b><span>第一次（含建立連線）</span></div>
+      <div><b id="pAvg">–</b><span>平均 RTT</span></div>
+      <div><b id="pJit">–</b><span>抖動</span></div>
+    </div>
+    <div class="bars" id="pBars" aria-label="每次請求的 RTT"></div>
+    <p class="hint" id="pMsg">金色是第一次請求，藍色是之後的請求。</p>
+  </div>
+</section>
+
+<style>
+.fig{position:relative;min-height:320px}.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.key{display:flex;flex-wrap:wrap;gap:16px;font-size:14px;margin-top:8px}
+.key i{display:inline-block;width:18px;height:4px;border-radius:2px;vertical-align:4px;margin-right:6px}
+</style>
+<section class="view" id="v-lab">
+  <div class="panel">
+    <div class="lbl">延遲越高，命中率掉多少？</div>
+    <p class="hint" style="margin-top:0">電腦機器人每種延遲各出招 800 次，永遠瞄準「自己畫面上」的敵人，再由伺服器判定。比較伺服器有沒有做延遲補償（回溯最多 250 ms）。</p>
+    <label class="sw"><input type="checkbox" id="aimErr" checked> 加入人類瞄準誤差</label>
+    <div class="fig" id="fig"><svg id="chart" role="img" aria-label="命中率對延遲折線圖"></svg></div>
+    <div class="key"><span><i style="background:var(--red)"></i>無補償（以伺服器當下位置判定）</span><span><i style="background:var(--ok)"></i>有延遲補償（回溯到玩家看到的畫面）</span></div>
+    <p class="hint" id="labNote"></p>
+  </div>
+</section>
+</main>
+
+<style>
+footer{color:var(--mute);font-size:13px;text-align:center;padding:24px 12px 32px}
+.ov{position:fixed;inset:0;background:#000b;display:none;place-items:center;padding:16px;z-index:9}
+.ov.on{display:grid}
+.ov .box{background:#fff;color:#111;border-radius:20px;padding:20px;width:min(440px,100%);text-align:center}
+.ov #qr{display:grid;place-items:center;margin:12px auto;min-height:200px}
+.ov #qr img,.ov #qr canvas{width:min(320px,70vw)!important;height:auto!important}
+.ov input{width:100%;font:16px/1.4 inherit;padding:10px;border:1px solid #ccc;border-radius:10px}
+.ov button{background:#111;color:#fff;border-color:#111;margin-top:12px;width:100%}
+</style>
+<footer>網路通訊概論 期末報告 · 延遲皆為本機模擬，數值用於教學示範</footer>
+<div class="ov" id="ov" role="dialog" aria-label="QR code">
+  <div class="box">
+    <b style="font-size:20px">掃描加入實驗</b>
+    <div id="qr">載入中…</div>
+    <input id="qrUrl" aria-label="網址">
+    <button id="ovClose">關閉</button>
+  </div>
+</div>
+
+<script>
+{
+const $=s=>document.querySelector(s);
+const DEFAULT_URL='https://ray20070101-eng.github.io/lag-hit-dem/';
+const store={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+
+/* ---------- tabs ---------- */
+document.querySelectorAll('.tabs button').forEach(b=>b.addEventListener('click',()=>{
+  document.querySelectorAll('.tabs button').forEach(x=>x.setAttribute('aria-selected',x===b));
+  document.querySelectorAll('.view').forEach(v=>v.classList.toggle('on',v.id==='v-'+b.dataset.tab));
+  if(b.dataset.tab==='lab')drawLab();
+  if(b.dataset.tab==='play')resize();
+}));
+
+/* ---------- shared sim ---------- */
+function rngOf(seed){return()=>{seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+const SPEED=300,HITR=62;
+function genPath(seed,dur,reg){
+  const r=rngOf(seed),dt=1/120,n=Math.ceil(dur/dt),xs=new Float32Array(n),ys=new Float32Array(n);
+  let x=(reg.x0+reg.x1)/2,y=(reg.y0+reg.y1)/2,a=r()*6.283,next=0,stopTill=0;
+  for(let i=0;i<n;i++){const t=i*dt;
+    if(t>=next){const cx=(reg.x0+reg.x1)/2,cy=(reg.y0+reg.y1)/2,toC=Math.atan2(cy-y,cx-x);
+      a=r()<0.35?toC+(r()-.5)*1.6:r()*6.283;if(r()<0.2)stopTill=t+0.12+r()*0.25;next=t+0.22+r()*0.55}
+    if(t>=stopTill){x+=Math.cos(a)*SPEED*dt;y+=Math.sin(a)*SPEED*dt;
+      if(x<reg.x0){x=reg.x0;a=Math.PI-a}if(x>reg.x1){x=reg.x1;a=Math.PI-a}
+      if(y<reg.y0){y=reg.y0;a=-a}if(y>reg.y1){y=reg.y1;a=-a}}
+    xs[i]=x;ys[i]=y}
+  return{dt,n,xs,ys};
+}
+function posAt(p,t){let f=Math.max(0,t)/p.dt,i=Math.floor(f);if(i>=p.n-1)return{x:p.xs[p.n-1],y:p.ys[p.n-1]};f-=i;return{x:p.xs[i]+(p.xs[i+1]-p.xs[i])*f,y:p.ys[i]+(p.ys[i+1]-p.ys[i])*f}}
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+
+/* ---------- play: settings ---------- */
+const S={L:60,J:0,P:0,comp:false,ghost:true};
+function chips(el,vals,cur,fn){el.innerHTML=vals.map(v=>`<button class="chip${v===cur?' on':''}" data-v="${v}">${v} ms</button>`).join('');
+  el.querySelectorAll('button').forEach(b=>b.addEventListener('click',()=>fn(+b.dataset.v)))}
+function setL(v){S.L=v;$('#lR').value=v;$('#lV').textContent=v+' ms';chips($('#lChips'),[20,60,150,300],v,setL)}
+setL(60);
+$('#lR').addEventListener('input',e=>setL(+e.target.value));
+$('#jR').addEventListener('input',e=>{S.J=+e.target.value;$('#jV').textContent=S.J+' ms'});
+$('#pR').addEventListener('input',e=>{S.P=+e.target.value;$('#pV').textContent=S.P+' %'});
+$('#comp').addEventListener('change',e=>S.comp=e.target.checked);
+$('#ghost').addEventListener('change',e=>S.ghost=e.target.checked);
+
+/* ---------- play: canvas ---------- */
+const cv=$('#cv'),ctx=cv.getContext('2d'),arena=$('#arena');
+let W=1000,H=600,bg=null,reg,player;
+function resize(){
+  const cw=arena.clientWidth;if(!cw)return;
+  const ch=cw<600?Math.min(cw*1.2,window.innerHeight*0.62):Math.min(cw*0.56,window.innerHeight*0.7);
+  const dpr=Math.min(2,window.devicePixelRatio||1);
+  cv.style.height=ch+'px';cv.width=Math.round(cw*dpr);cv.height=Math.round(ch*dpr);
+  W=cw<600?600:1000;H=W*ch/cw;ctx.setTransform(cv.width/W,0,0,cv.width/W,0,0);
+  const portrait=H>W;
+  reg=portrait?{x0:60,x1:W-60,y0:130,y1:H*0.6}:{x0:470,x1:930,y0:110,y1:H-70};
+  player=portrait?{x:W/2,y:H-110}:{x:150,y:H/2};
+  bg=makeBg();
+}
+function makeBg(){
+  const c=document.createElement('canvas');c.width=cv.width;c.height=cv.height;const g=c.getContext('2d');
+  g.setTransform(cv.width/W,0,0,cv.width/W,0,0);
+  const gr=g.createLinearGradient(0,0,W,H);gr.addColorStop(0,'#1d4a2f');gr.addColorStop(1,'#123222');g.fillStyle=gr;g.fillRect(0,0,W,H);
+  const r=rngOf(7);g.fillStyle='#ffffff08';for(let i=0;i<260;i++){g.fillRect(r()*W,r()*H,3,9)}
+  g.strokeStyle='#8a7f63';g.lineWidth=H>W?110:130;g.lineCap='round';g.globalAlpha=.35;
+  g.beginPath();g.moveTo(player.x,player.y);g.lineTo((reg.x0+reg.x1)/2,(reg.y0+reg.y1)/2);g.stroke();
+  g.globalAlpha=1;g.strokeStyle='#ffffff14';g.lineWidth=2;g.setLineDash([10,10]);g.strokeRect(reg.x0-30,reg.y0-30,reg.x1-reg.x0+60,reg.y1-reg.y0+60);g.setLineDash([]);
+  for(let i=0;i<7;i++){const x=r()*W,y=r()*H,s=30+r()*40;g.fillStyle='#0d2a19';g.beginPath();g.arc(x,y+6,s,0,7);g.fill();g.fillStyle='#2a6a3c';g.beginPath();g.arc(x,y,s,0,7);g.fill();g.fillStyle='#3d8a50';g.beginPath();g.arc(x-s*.3,y-s*.3,s*.45,0,7);g.fill()}
+  return c;
+}
+new ResizeObserver(resize).observe(arena);
+
+/* ---------- play: game state ---------- */
+let G=null;const fx=[];
+const now=()=>performance.now()/1000;
+function startRound(){
+  if(G&&G.state!=='done')return;
+  resize();
+  const t0=now(),seed=(Math.random()*1e9)|0;
+  G={state:'run',t0,path:genPath(seed,26,reg),snaps:[],nextSnap:0,ev:[],casts:0,hits:0,fbs:[],hp:5,kills:0,cd:0,settings:{...S},view:null};
+  $('#startBtn').textContent='進行中…';
+}
+const st=()=>now()-G.t0; // server/client shared clock (same machine)
+function oneWay(){const s=G.settings;return(s.L/2+Math.random()*s.J)/1000}
+function lost(){return Math.random()*100<G.settings.P}
+function at(t,fn){G.ev.push({t,fn})}
+function tick(){
+  if(!G)return;const t=st(),s=G.settings;
+  while(G.nextSnap<=t){const ts=G.nextSnap;if(!lost())G.snaps.push({ts,arr:ts+oneWay(),...posAt(G.path,ts)});G.nextSnap+=1/30}
+  let best=null;for(const sn of G.snaps)if(sn.arr<=t&&(!best||sn.ts>best.ts))best=sn;
+  if(best){G.view=best;G.snaps=G.snaps.filter(x=>x.ts>=best.ts)}
+  G.ev.sort((a,b)=>a.t-b.t);while(G.ev.length&&G.ev[0].t<=t)G.ev.shift().fn();
+  if(G.state==='run'&&t>=20){G.state='end';at(t+(s.L+s.J)/1000*3+0.6,finish)}
+}
+function send(inp){
+  const t=st(),s=G.settings;
+  if(lost()){fx.push({k:'txt',x:player.x,y:player.y-70,s:'封包遺失→重送',c:'#ffd27a',t:now(),life:.9});at(t+(s.L+s.J)/1000+0.05,()=>send(inp));return}
+  at(t+oneWay(),()=>judge(inp));
+}
+function judge(inp){
+  const sT=st(),s=G.settings;
+  const target=s.comp?Math.max(inp.viewT,sT-0.25):sT;
+  const hit=dist(posAt(G.path,target),inp.aim)<=HITR;
+  at(sT+oneWay(),()=>{
+    const fb=(st()-inp.tap)*1000;G.fbs.push(fb);
+    if(hit){G.hits++;G.hp--;if(G.hp<=0){G.kills++;G.hp=5;fx.push({k:'txt',x:inp.aim.x,y:inp.aim.y-80,s:'擊殺！',c:'#ffd23f',t:now(),life:1.2,big:1})}}
+    fx.push({k:'txt',x:inp.aim.x,y:inp.aim.y-36,s:hit?'命中 −20%':'MISS',c:hit?'#ffe066':'#d9dee0',t:now(),life:1});
+    fx.push({k:'ms',x:inp.aim.x,y:inp.aim.y+58,s:Math.round(fb)+' ms',t:now(),life:1});
+    updStats();
+  });
+}
+function cast(p){
+  if(!G||G.state!=='run'){if(!G||G.state==='done')startRound();return}
+  const t=st();if(t<G.cd)return;G.cd=t+0.45;G.casts++;
+  const inp={tap:t,aim:p,viewT:G.view?G.view.ts:0};
+  fx.push({k:'cast',x:p.x,y:p.y,t:now(),life:.5});fx.push({k:'line',x:p.x,y:p.y,t:now(),life:.18});
+  send(inp);updStats();
+}
+arena.addEventListener('pointerdown',e=>{e.preventDefault();const r=cv.getBoundingClientRect();cast({x:(e.clientX-r.left)/r.width*W,y:(e.clientY-r.top)/r.height*H})});
+$('#startBtn').addEventListener('click',startRound);
+function updStats(){
+  $('#sHit').textContent=G.hits+' / '+G.casts;
+  $('#sRate').textContent=G.casts?Math.round(G.hits/G.casts*100)+'%':'–';
+  $('#sFb').textContent=G.fbs.length?Math.round(G.fbs.reduce((a,b)=>a+b,0)/G.fbs.length)+' ms':'–';
+}
+function finish(){
+  G.state='done';$('#startBtn').textContent='再玩一局';
+  const s=G.settings,h=store.get('lagHist',[]);
+  h.push({L:s.L,J:s.J,P:s.P,c:s.comp,hit:G.hits,n:G.casts,fb:G.fbs.length?Math.round(G.fbs.reduce((a,b)=>a+b,0)/G.fbs.length):0});
+  store.set('lagHist',h);renderHist();
+}
+function renderHist(){
+  const h=store.get('lagHist',[]);$('#histEmpty').style.display=h.length?'none':'block';
+  $('#hist tbody').innerHTML=h.map((r,i)=>`<tr><td>${i+1}</td><td>${+r.L} ms</td><td>${+r.J} ms</td><td>${+r.P}%</td><td>${r.c?'有':'無'}</td><td>${+r.hit}/${+r.n}</td><td>${r.n?Math.round(r.hit/r.n*100):0}%</td><td>${+r.fb} ms</td></tr>`).reverse().join('');
+}
+renderHist();
+$('#clrBtn').addEventListener('click',()=>{store.set('lagHist',[]);renderHist()});
+$('#copyBtn').addEventListener('click',async()=>{
+  const h=store.get('lagHist',[]);const txt='RTT\t抖動\t掉包\t補償\t命中\t出招\t命中率\t回饋ms\n'+h.map(r=>[r.L,r.J,r.P,r.c?'有':'無',r.hit,r.n,(r.n?Math.round(r.hit/r.n*100):0)+'%',r.fb].join('\t')).join('\n');
+  try{await navigator.clipboard.writeText(txt);$('#copyBtn').textContent='已複製'}catch(e){$('#copyBtn').textContent='無法複製'}
+  setTimeout(()=>$('#copyBtn').textContent='複製紀錄',1500);
+});
+
+/* ---------- play: draw ---------- */
+function hero(x,y,col,label,hp){
+  ctx.fillStyle='#0006';ctx.beginPath();ctx.ellipse(x,y+24,30,10,0,0,7);ctx.fill();
+  const g=ctx.createRadialGradient(x-8,y-10,4,x,y,28);g.addColorStop(0,'#fff');g.addColorStop(.25,col);g.addColorStop(1,'#0008');
+  ctx.fillStyle=g;ctx.beginPath();ctx.arc(x,y,26,0,7);ctx.fill();ctx.strokeStyle='#fff';ctx.lineWidth=3;ctx.stroke();
+  if(hp!=null){ctx.fillStyle='#000a';ctx.fillRect(x-34,y-50,68,10);ctx.fillStyle=col;ctx.fillRect(x-33,y-49,66*hp/5,8)}
+  ctx.fillStyle='#fff';ctx.font='700 24px "Noto Sans TC",sans-serif';ctx.textAlign='center';ctx.fillText(label,x,y+58);
+}
+function pingHud(L){
+  const c=L<=60?'#3ddc84':L<=150?'#ffd23f':'#ff5a5f';
+  ctx.fillStyle='#0008';ctx.beginPath();ctx.roundRect(16,16,200,52,12);ctx.fill();
+  for(let i=0;i<4;i++){ctx.fillStyle=i<(L<=60?4:L<=150?3:L<=300?2:1)?c:'#fff3';ctx.fillRect(32+i*12,56-i*8-10,8,10+i*8)}
+  ctx.fillStyle=c;ctx.font='900 30px "Noto Sans TC",sans-serif';ctx.textAlign='left';ctx.fillText(L+' ms',92,53);
+}
+function frame(){
+  requestAnimationFrame(frame);
+  if(!bg||!document.querySelector('#v-play.on'))return;
+  tick();
+  ctx.drawImage(bg,0,0,W,H);
+  const S0=G?G.settings:S;
+  if(G&&G.view){
+    if(S0.ghost){const g=posAt(G.path,st());ctx.setLineDash([8,7]);ctx.strokeStyle='#ff8a8a';ctx.lineWidth=3;ctx.beginPath();ctx.arc(g.x,g.y,30,0,7);ctx.stroke();ctx.setLineDash([]);
+      ctx.fillStyle='#ffb3b3';ctx.font='500 20px "Noto Sans TC",sans-serif';ctx.textAlign='center';ctx.fillText('伺服器',g.x,g.y-40);
+      ctx.strokeStyle='#ff8a8a66';ctx.beginPath();ctx.moveTo(g.x,g.y);ctx.lineTo(G.view.x,G.view.y);ctx.stroke()}
+    hero(G.view.x,G.view.y,'#e5484d','敵人',G.hp);
+  }
+  hero(player.x,player.y,'#2f7cf6','你',null);
+  const tn=now();
+  for(let i=fx.length-1;i>=0;i--){const f=fx[i],a=(tn-f.t)/f.life;if(a>=1){fx.splice(i,1);continue}
+    ctx.globalAlpha=1-a;
+    if(f.k==='cast'){ctx.strokeStyle='#ffd23f';ctx.lineWidth=5;ctx.beginPath();ctx.arc(f.x,f.y,36*(0.6+a*.5),0,7);ctx.stroke();ctx.fillStyle='#ffd23f33';ctx.fill()}
+    else if(f.k==='line'){ctx.strokeStyle='#ffe9a0';ctx.lineWidth=6;ctx.beginPath();ctx.moveTo(player.x,player.y);ctx.lineTo(f.x,f.y);ctx.stroke()}
+    else{ctx.fillStyle=f.c||'#fff';ctx.font=(f.big?'900 46px':f.k==='ms'?'700 22px':'900 34px')+' "Noto Sans TC",sans-serif';ctx.textAlign='center';ctx.lineWidth=5;ctx.strokeStyle='#0009';ctx.strokeText(f.s,f.x,f.y-a*30);ctx.fillText(f.s,f.x,f.y-a*30)}
+    ctx.globalAlpha=1}
+  pingHud(S0.L);
+  ctx.textAlign='right';ctx.fillStyle='#fff';ctx.font='900 32px "Noto Sans TC",sans-serif';
+  if(G&&G.state==='run'){ctx.fillText(Math.max(0,20-st()).toFixed(1)+' s',W-20,52)}
+  else{ctx.fillStyle='#0009';ctx.fillRect(0,H/2-60,W,120);ctx.fillStyle='#fff';ctx.textAlign='center';ctx.font='900 46px "Noto Sans TC",sans-serif';
+    ctx.fillText(G&&G.state==='end'?'等待伺服器回覆…':G?'點一下再玩一局':'點一下開始',W/2,H/2+4);
+    ctx.font='500 24px "Noto Sans TC",sans-serif';ctx.fillText('點紅色敵人施放技能・20 秒',W/2,H/2+40)}
+}
+requestAnimationFrame(frame);
+
+/* ---------- duel ---------- */
+const D={L:150,st:'idle',round:0,you:0,bot:0,goT:0,timer:0};
+function setDL(v){D.L=v;$('#dlV').textContent=v+' ms';chips($('#dChips'),[20,60,150,300],v,setDL)}
+setDL(150);
+function botReact(){let u=0,v=0;while(!u)u=Math.random();while(!v)v=Math.random();return Math.max(160,230+40*Math.sqrt(-2*Math.log(u))*Math.cos(6.283*v))}
+function dSet(cls,t,s){$('#duel').className='duel '+cls;$('#dTitle').textContent=t;$('#dSub').textContent=s}
+function dScore(){$('#dScore').textContent=`你 ${D.you} : ${D.bot} 電腦`;$('#dRound').textContent=`第 ${Math.min(D.round+1,5)} / 5 回合`}
+function duelTap(){
+  if(D.st==='idle'||D.st==='res'){
+    if(D.round>=5){D.round=0;D.you=0;D.bot=0;dScore()}
+    D.st='wait';dSet('wait','等待…','敵人隨時會出現');D.timer=setTimeout(()=>{D.st='go';D.goT=performance.now();dSet('go','出現！','快點！')},1500+Math.random()*2000);
+  }else if(D.st==='wait'){clearTimeout(D.timer);D.st='res';D.round++;D.bot++;dScore();dSet('bad','太早了！','搶按算輸，這回合電腦得分。點一下繼續');$('#tl').innerHTML=''}
+  else if(D.st==='go'){
+    const r=performance.now()-D.goT,br=botReact(),bL=30,you=r+D.L,bot=br+bL,win=you<bot;
+    D.st='res';D.round++;win?D.you++:D.bot++;dScore();
+    const end=D.round>=5;
+    dSet(win?'':'bad',win?'你先命中！':'電腦先命中',`你的反應 ${Math.round(r)} ms＋延遲 ${D.L} ms = ${Math.round(you)} ms` + (end?` · 比賽結束 ${D.you}:${D.bot}，點一下重來`:' · 點一下進入下一回合'));
+    const mx=Math.max(you,bot)*1.08,row=(n,L,rx,tot)=>`<div class="r"><b>${n}</b><div class="bar"><i class="n" style="width:${L/2/mx*100}%"></i><i class="x" style="width:${rx/mx*100}%"></i><i class="n" style="width:${L/2/mx*100}%"></i></div><span class="t">${Math.round(tot)} ms</span></div>`;
+    $('#tl').innerHTML=row('你',D.L,r,you)+row('電腦',bL,br,bot);
+  }
+}
+$('#duel').addEventListener('pointerdown',e=>{e.preventDefault();duelTap()});
+$('#duel').addEventListener('keydown',e=>{if(e.key===' '||e.key==='Enter'){e.preventDefault();duelTap()}});
+
+/* ---------- net ---------- */
+let pAvg=0;
+$('#pingBtn').addEventListener('click',async()=>{
+  const b=$('#pingBtn');b.disabled=true;b.textContent='量測中…';$('#pBars').innerHTML='';
+  const base=location.href.split('#')[0],out=[];
+  try{for(let i=0;i<11;i++){const u=base+(base.includes('?')?'&':'?')+'_p='+Date.now()+i,t=performance.now();
+      const r=await fetch(u,{method:'HEAD',cache:'no-store'});if(!r.ok&&r.status!==304)throw 0;out.push(performance.now()-t);
+      $('#pBars').innerHTML=out.map((v,j)=>`<i class="${j?'':'first'}" style="height:${Math.min(100,v/Math.max(...out)*100)}%"></i>`).join('')}
+    const rest=out.slice(1);pAvg=Math.round(rest.reduce((a,b)=>a+b,0)/rest.length);
+    let j=0;for(let i=1;i<rest.length;i++)j+=Math.abs(rest[i]-rest[i-1]);
+    $('#pFirst').textContent=Math.round(out[0])+' ms';$('#pAvg').textContent=pAvg+' ms';$('#pJit').textContent=Math.round(j/(rest.length-1))+' ms';
+    $('#pMsg').textContent=`最快 ${Math.round(Math.min(...rest))} ms，最慢 ${Math.round(Math.max(...rest))} ms。HTTP 量到的值包含伺服器處理時間，會比 ping 指令略高。`;
+    $('#useBtn').disabled=false;
+  }catch(e){$('#pMsg').textContent='這個環境無法量測，請用 GitHub Pages 的網址開啟（掃 QR code）。'}
+  b.disabled=false;b.textContent='再量一次';
+});
+$('#useBtn').addEventListener('click',()=>{setL(Math.min(500,Math.round(pAvg/5)*5));document.querySelector('[data-tab=play]').click()});
+
+/* ---------- lab ---------- */
+function gauss(r){let u=0;while(!u)u=r();return Math.sqrt(-2*Math.log(u))*Math.cos(6.283*r())}
+function simRate(L,comp,sig){
+  const r=rngOf(1234+L),p=genPath(99,70,{x0:470,x1:930,y0:110,y1:490});let hit=0,N=800;
+  for(let i=0;i<N;i++){const t=2+r()*65,age=r()/30,viewT=t-L/2000-age,v=posAt(p,viewT),aim={x:v.x+gauss(r)*sig,y:v.y+gauss(r)*sig},arr=t+L/2000;
+    const target=comp?Math.max(viewT,arr-0.25):arr;if(dist(posAt(p,target),aim)<=HITR)hit++}
+  return hit/N;
+}
+const fig=$('#fig'),svg=$('#chart');let labData=null;
+function drawLab(){
+  const sig=$('#aimErr').checked?22:0,Ls=[];for(let L=0;L<=400;L+=25)Ls.push(L);
+  labData=Ls.map(L=>({L,a:simRate(L,false,sig),b:simRate(L,true,sig)}));renderLab();
+  const f=v=>Math.round(v*100)+'%',at=L=>labData.find(d=>d.L===L);
+  $('#labNote').textContent=`無補償時：25 ms 命中率 ${f(at(25).a)}，150 ms 掉到 ${f(at(150).a)}，300 ms 只剩 ${f(at(300).a)}。有補償時 200 ms 內幾乎不受影響（${f(at(200).b)}），超過回溯上限 250 ms 後一樣開始下降。`;
+}
+function renderLab(){
+  const w=fig.clientWidth,h=fig.clientHeight,m={l:44,r:14,t:16,b:38},small=w<520;
+  if(!labData||w<120||h<120)return;
+  const X=L=>m.l+(L/400)*(w-m.l-m.r),Y=v=>m.t+(1-v)*(h-m.t-m.b);
+  let s='';for(let v=0;v<=1.001;v+=.25)s+=`<line x1="${m.l}" x2="${w-m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="currentColor" opacity=".12"/><text x="${m.l-8}" y="${Y(v)+4}" text-anchor="end" font-size="12" fill="currentColor" opacity=".7">${v*100}%</text>`;
+  for(let L=0;L<=400;L+=small?100:50)s+=`<text x="${X(L)}" y="${h-m.b+18}" text-anchor="middle" font-size="12" fill="currentColor" opacity=".7">${L}</text>`;
+  s+=`<text x="${w-m.r}" y="${h-4}" text-anchor="end" font-size="12" fill="currentColor" opacity=".7">RTT（ms）</text>`;
+  s+=`<rect x="${X(250)}" y="${m.t}" width="${X(400)-X(250)}" height="${h-m.t-m.b}" fill="currentColor" opacity=".05"/><text x="${X(255)}" y="${h-m.b-8}" font-size="12" fill="currentColor" opacity=".7">超過回溯上限</text>`;
+  const line=(k,c)=>`<polyline fill="none" stroke="${c}" stroke-width="3" stroke-linejoin="round" points="${labData.map(d=>X(d.L)+','+Y(d[k])).join(' ')}"/>`+labData.map(d=>`<circle cx="${X(d.L)}" cy="${Y(d[k])}" r="3.5" fill="${c}"/>`).join('');
+  svg.innerHTML=s+line('b','#22a35a')+line('a','#e5484d');
+}
+const ro=new ResizeObserver(renderLab);ro.observe(fig);
+$('#aimErr').addEventListener('change',drawLab);
+
+/* ---------- QR ---------- */
+let qrLib=null;
+function loadQR(){return qrLib||(qrLib=new Promise((ok,no)=>{const s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js';s.onload=ok;s.onerror=no;document.head.appendChild(s)}))}
+function drawQR(){const u=$('#qrUrl').value.trim();$('#qr').innerHTML='';
+  loadQR().then(()=>{$('#qr').innerHTML='';new QRCode($('#qr'),{text:u||DEFAULT_URL,width:320,height:320,correctLevel:QRCode.CorrectLevel.M})}).catch(()=>{$('#qr').textContent='QR 產生器載入失敗'})}
+$('#qrBtn').addEventListener('click',()=>{const h=location.href.split('#')[0];$('#qrUrl').value=/^https?:/.test(h)&&!/claude/.test(h)?h:DEFAULT_URL;$('#ov').classList.add('on');drawQR()});
+$('#qrUrl').addEventListener('change',drawQR);
+$('#ovClose').addEventListener('click',()=>$('#ov').classList.remove('on'));
+$('#ov').addEventListener('click',e=>{if(e.target.id==='ov')$('#ov').classList.remove('on')});
+}
+</script>
+</body>
+</html>
